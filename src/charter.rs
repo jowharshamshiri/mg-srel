@@ -24,6 +24,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
@@ -514,17 +515,31 @@ pub fn placeholders_in(template: &str) -> Result<Vec<String>, String> {
 }
 
 /// Store a verified charter in a registry's folder, so what it vouches for can
-/// be verified again with no network. Each file is replaced whole.
+/// be verified again with no network. Each file is replaced whole, so any
+/// number of writers, in one process or in several, may store one charter at
+/// once.
 pub fn store(verified: &VerifiedCharter, folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    write_whole(&folder.join(CHARTER_FILE), &verified.body)?;
-    write_whole(&folder.join(CHARTER_SIG_FILE), &verified.envelope)
+    write_whole(folder, CHARTER_FILE, &verified.body)?;
+    write_whole(folder, CHARTER_SIG_FILE, &verified.envelope)
 }
 
-fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let partial = path.with_extension(format!("partial-{}", std::process::id()));
-    std::fs::write(&partial, bytes)?;
-    std::fs::rename(&partial, path)
+/// Each write in this process names its partial file by a number of its own.
+static PARTIAL_WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// Write `bytes` to a partial file of this writer's own in `folder`, then
+/// rename it to `name`. The partial file is named for the process and for the
+/// write within it: a name two writers share lets the first rename move it
+/// away from under the second.
+fn write_whole(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let write = PARTIAL_WRITES.fetch_add(1, Ordering::Relaxed);
+    let partial = folder.join(format!("{name}.partial-{}-{write}", std::process::id()));
+    let written = std::fs::write(&partial, bytes).and_then(|()| std::fs::rename(&partial, folder.join(name)));
+    if written.is_err() {
+        // The error returned is what failed; the partial file it left is litter.
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
 }
 
 /// Why a stored charter could not be used.

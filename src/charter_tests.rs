@@ -268,3 +268,95 @@ fn test0023_a_location_takes_exactly_its_placeholders() {
     assert!(charter.location("index", &[("version", "4"), ("app_id", "x")]).unwrap_err().contains("does not take"));
     assert!(charter.location("nowhere", &[]).is_err());
 }
+
+/// The mirror charter, signed and verified.
+fn verified_mirror(fx: &Fixture) -> VerifiedCharter {
+    let body = mirror().to_bytes(&rules());
+    verify_charter(&body, &fx.sign(&body), &fx.trust(), &rules(), &expect(ANCHOR, "mirror", None), NOW).unwrap()
+}
+
+/// `verified` stored into `folder` by `threads` threads at once, each storing
+/// it `rounds` times; the errors they met, each with the thread that met it.
+fn store_from_threads(verified: &VerifiedCharter, folder: &Path, threads: usize, rounds: usize) -> Vec<String> {
+    let start = std::sync::Barrier::new(threads);
+    std::thread::scope(|scope| {
+        let writers: Vec<_> = (0..threads)
+            .map(|thread| {
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    (0..rounds)
+                        .filter_map(|_| store(verified, folder).err())
+                        .map(|e| format!("thread {thread}: {e}"))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        writers.into_iter().flat_map(|writer| writer.join().unwrap()).collect()
+    })
+}
+
+/// The folder holds the stored charter and nothing else: no writer's partial
+/// file is left beside it.
+fn assert_holds_only(folder: &Path, fx: &Fixture, verified: &VerifiedCharter) {
+    let mut names: Vec<String> =
+        std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, [CHARTER_FILE, CHARTER_SIG_FILE]);
+    assert_eq!(verify_stored(folder, &fx.trust(), &rules(), "mirror", None, NOW).unwrap(), *verified);
+}
+
+// TEST0025: threads of one process storing one charter into an empty folder at
+// once all succeed, and leave exactly that charter: each writes a partial
+// file of its own, so no writer renames another's away from under it.
+#[test]
+fn test0025_threads_storing_one_charter_at_once_all_succeed() {
+    let fx = Fixture::new();
+    let verified = verified_mirror(&fx);
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("example.com-mirror");
+    let errors = store_from_threads(&verified, &folder, 8, 50);
+    assert!(errors.is_empty(), "{} of 400 stores failed: {errors:#?}", errors.len());
+    assert_holds_only(&folder, &fx, &verified);
+}
+
+/// Where a writer TEST0026 starts stores, when the test binary is run as one.
+const TEST0026_FOLDER: &str = "MG_SREL_TEST0026_FOLDER";
+
+// TEST0026: separate processes, each storing one charter from several threads,
+// into one empty folder at once all succeed and leave exactly that charter.
+#[test]
+fn test0026_processes_storing_one_charter_at_once_all_succeed() {
+    let fx = Fixture::new();
+    let verified = verified_mirror(&fx);
+    if let Some(folder) = std::env::var_os(TEST0026_FOLDER) {
+        let errors = store_from_threads(&verified, Path::new(&folder), 4, 50);
+        assert!(errors.is_empty(), "pid {}: {errors:#?}", std::process::id());
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("example.com-mirror");
+    let writers: Vec<_> = (0..6)
+        .map(|_| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "charter::tests::test0026_processes_storing_one_charter_at_once_all_succeed"])
+                .args(["--nocapture", "--test-threads=1"])
+                .env(TEST0026_FOLDER, &folder)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    // A writer that ran no test at all, its name not found, stored nothing.
+    let failed: Vec<String> = writers
+        .into_iter()
+        .map(|writer| writer.wait_with_output().unwrap())
+        .filter(|output| {
+            !output.status.success() || !String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed")
+        })
+        .map(|output| format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
+        .collect();
+    assert!(failed.is_empty(), "{} of 6 writers failed:\n{}", failed.len(), failed.join("\n"));
+    assert_holds_only(&folder, &fx, &verified);
+}
