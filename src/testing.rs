@@ -1,6 +1,7 @@
 //! Real keys and signed documents for the tests. Every chain a test verifies is
 //! signed here with ed25519, exactly as a publisher signs one.
 
+use blake2::Digest;
 use ed25519_dalek::Signer;
 
 use crate::base64::encode;
@@ -36,6 +37,28 @@ impl Key {
     /// A base64 raw ed25519 signature over `bytes`.
     pub(crate) fn sign(&self, bytes: &[u8]) -> String {
         encode(&self.signing.sign(bytes).to_bytes())
+    }
+
+    /// A minisign signature document over `bytes`, prehashed as minisign makes
+    /// one.
+    pub(crate) fn minisign(&self, bytes: &[u8], trusted_comment: &str) -> String {
+        self.minisign_document(b"ED", &blake2::Blake2b512::digest(bytes), trusted_comment)
+    }
+
+    /// A minisign signature document over `bytes` themselves, as minisign's
+    /// legacy mode makes one.
+    pub(crate) fn minisign_not_prehashed(&self, bytes: &[u8], trusted_comment: &str) -> String {
+        self.minisign_document(b"Ed", bytes, trusted_comment)
+    }
+
+    fn minisign_document(&self, algorithm: &[u8; 2], signed: &[u8], trusted_comment: &str) -> String {
+        let signature = self.signing.sign(signed).to_bytes();
+        let line = [&algorithm[..], &self.number, &signature].concat();
+        let global = self.sign(&[&signature[..], trusted_comment.as_bytes()].concat());
+        format!(
+            "untrusted comment: a test's signature\n{}\ntrusted comment: {trusted_comment}\n{global}\n",
+            encode(&line)
+        )
     }
 }
 

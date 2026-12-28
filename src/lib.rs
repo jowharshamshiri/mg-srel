@@ -48,7 +48,9 @@ pub use charter::{
     CharterError, CharterExpectation, CharterRules, CharterTrust, KindRule, LocationRule,
     StoredCharterError, VerifiedCharter, CHARTER_FILE, CHARTER_SIG_FILE,
 };
-pub use key::{split_roots, verify_minisign, verify_raw, PublicKey, SignatureError};
+pub use key::{
+    split_roots, verify_minisign, verify_minisign_reader, verify_raw, PublicKey, ReaderSignatureError, SignatureError,
+};
 pub use reason::Reason;
 
 #[cfg(test)]

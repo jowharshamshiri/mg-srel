@@ -35,6 +35,24 @@ let trust = Trust::new(
 let chain = verify_manifest(&envelope_bytes, &manifest_bytes, &trust, mg_srel::unix_now())?;
 ```
 
+**An artifact**, a file a manifest names, carries a minisign signature of its own, which stock
+`minisign -V` verifies too. `verify_minisign` checks one over bytes, and
+`verify_minisign_reader` over anything that can be read, through a buffer of fixed size, so a
+file of any length is checked without holding it in memory. Both take prehashed signatures
+only, minisign's default, and refuse with the same `SignatureError`; a read that fails is
+`ReaderSignatureError::Read`, never a refused signature.
+
+```rust
+use std::fs::File;
+use mg_srel::{verify_minisign_reader, ReaderSignatureError};
+
+match verify_minisign_reader(RELEASE_KEY, &minisig_text, File::open("artifact.bin")?) {
+    Ok(()) => { /* signed by the release key */ }
+    Err(ReaderSignatureError::Read(e)) => { /* the file could not be read to its end */ }
+    Err(ReaderSignatureError::Signature(e)) => { /* refused: do not use the file */ }
+}
+```
+
 Every check is a hard failure, and a refusal carries a [`Reason`] from a closed vocabulary, so
 every client of a project decides the same way.
 

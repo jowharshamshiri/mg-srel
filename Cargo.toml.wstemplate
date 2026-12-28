@@ -17,12 +17,14 @@ version = "{{ project.version }}"
 # signatures are not minisign-prehashed, so the platform verifiers stay simple.
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 # Minisign signatures over artifacts (`.minisig`), whose trusted comment is
-# signed too. Zero dependencies of its own.
-minisign-verify = "0.2"
+# signed too, checked as the artifact is read. Zero dependencies of its own.
+minisign-verify = "0.2.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "1.0"
 
 [dev-dependencies]
+# The hash a minisign signature is made over, to sign the tests' artifacts.
+blake2 = "0.10"
 # Registry folders for the stored-charter tests.
 tempfile = "3.10"
